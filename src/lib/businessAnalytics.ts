@@ -196,9 +196,7 @@ export function computeBusinessHubData(
         prod && typeof prod.stock_quantity === 'number'
           ? prod.stock_quantity
           : prod
-          ? prod.in_stock
-            ? 50
-            : 0
+          ? 0
           : null;
 
       productFlowMap.set(key, {
@@ -640,12 +638,12 @@ export function computeBusinessHubData(
     })
     .sort((a, b) => b.outwardQty + b.inwardQty - (a.outwardQty + a.inwardQty) || b.totalSalesValue - a.totalSalesValue);
 
-  // Warehouse Stock Snapshot
+  // Warehouse Stock Snapshot (real data only; no static fallbacks)
   let warehouseUnits = 0;
   let warehouseStockCostValue = 0;
   for (const p of products) {
-    const qty = typeof p.stock_quantity === 'number' ? p.stock_quantity : p.in_stock ? 50 : 0;
-    const cost = getProductKnownCost(p) || Number(p.price) * 0.6;
+    const qty = typeof p.stock_quantity === 'number' ? p.stock_quantity : 0;
+    const cost = getProductKnownCost(p);
     warehouseUnits += Math.max(0, qty);
     warehouseStockCostValue += Math.max(0, qty) * cost;
   }

@@ -46,7 +46,7 @@ export const ProductsManager: React.FC = () => {
   const [formHighlights, setFormHighlights] = useState<string[]>(['']);
   const [formWarranty, setFormWarranty] = useState('1 Year Official Replacement Warranty');
   const [formSpecs, setFormSpecs] = useState<{ label: string; value: string }[]>([]);
-  const [formStockQuantity, setFormStockQuantity] = useState<number | ''>(50);
+  const [formStockQuantity, setFormStockQuantity] = useState<number | ''>(0);
   const [formInStock, setFormInStock] = useState(true);
   const [formIsFeatured, setFormIsFeatured] = useState(false);
   const [formIsBestSeller, setFormIsBestSeller] = useState(false);
@@ -120,7 +120,7 @@ export const ProductsManager: React.FC = () => {
       { label: 'Fast Charging', value: '10 Mins = 5 Hours' },
       { label: 'Water Resistance', value: 'IPX5' },
     ]);
-    setFormStockQuantity(50);
+    setFormStockQuantity(0);
     setFormInStock(true);
     setFormIsFeatured(false);
     setFormIsBestSeller(false);
@@ -142,11 +142,7 @@ export const ProductsManager: React.FC = () => {
     setFormCategoryId(p.category_id || '');
     setFormImages(p.images || []);
     setFormStockQuantity(
-      typeof p.stock_quantity === 'number'
-        ? p.stock_quantity
-        : p.in_stock
-        ? 50
-        : 0
+      typeof p.stock_quantity === 'number' ? p.stock_quantity : 0
     );
 
     // Cleanly extract canonical warranty without duplication
@@ -367,8 +363,8 @@ export const ProductsManager: React.FC = () => {
 
   const handleToggleStock = async (product: DbProduct) => {
     const newStock = !product.in_stock;
-    const currentQty = typeof product.stock_quantity === 'number' ? product.stock_quantity : (product.in_stock ? 50 : 0);
-    const newQty = newStock ? (currentQty > 0 ? currentQty : 50) : 0;
+    const currentQty = typeof product.stock_quantity === 'number' ? product.stock_quantity : 0;
+    const newQty = newStock ? (currentQty > 0 ? currentQty : 1) : 0;
 
     setProducts((prev) =>
       prev.map((p) =>
@@ -840,7 +836,7 @@ export const ProductsManager: React.FC = () => {
                             />
                           </button>
                           {(() => {
-                            const qty = typeof p.stock_quantity === 'number' ? p.stock_quantity : (p.in_stock ? 50 : 0);
+                            const qty = typeof p.stock_quantity === 'number' ? p.stock_quantity : 0;
                             if (!p.in_stock || qty <= 0) {
                               return (
                                 <span className="inline-block rounded-md bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-500">
@@ -1105,7 +1101,7 @@ export const ProductsManager: React.FC = () => {
                           setFormInStock(val > 0);
                         }
                       }}
-                      placeholder="50"
+                      placeholder="0"
                       className="h-11 w-full rounded-2xl border border-line bg-cloud/30 px-3.5 font-mono text-xs font-bold text-ink placeholder:text-muted focus:border-accent focus:outline-none"
                     />
                   </div>

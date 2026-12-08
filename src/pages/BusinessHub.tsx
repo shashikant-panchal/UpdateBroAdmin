@@ -518,7 +518,7 @@ export const BusinessHub: React.FC = () => {
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id !== productId) return p;
-        const curr = typeof p.stock_quantity === 'number' ? p.stock_quantity : p.in_stock ? 50 : 0;
+        const curr = typeof p.stock_quantity === 'number' ? p.stock_quantity : 0;
         const nextQty = Math.max(0, curr + delta);
         return {
           ...p,
@@ -1852,7 +1852,7 @@ export const BusinessHub: React.FC = () => {
                       <option value="">-- Custom / Unlisted Item --</option>
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} (Stock: {typeof p.stock_quantity === 'number' ? p.stock_quantity : p.in_stock ? 50 : 0})
+                          {p.name} (Stock: {typeof p.stock_quantity === 'number' ? p.stock_quantity : 0})
                         </option>
                       ))}
                     </select>

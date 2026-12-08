@@ -136,7 +136,7 @@ create table if not exists public.products (
   images text[] not null default '{}'::text[],
   highlights text[] not null default '{}'::text[],
   in_stock boolean not null default true,
-  stock_quantity int not null default 50,
+  stock_quantity int not null default 0,
   cost_price numeric(12,2),
   is_featured boolean not null default false,
   is_best_seller boolean not null default false,
@@ -149,7 +149,7 @@ create table if not exists public.products (
 alter table public.products add column if not exists is_best_seller boolean not null default false;
 alter table public.products add column if not exists is_new_arrival boolean not null default false;
 alter table public.products add column if not exists is_combo boolean not null default false;
-alter table public.products add column if not exists stock_quantity int not null default 50;
+alter table public.products add column if not exists stock_quantity int not null default 0;
 alter table public.products add column if not exists cost_price numeric(12,2);
 
 create index if not exists idx_products_category on public.products(category_id);
