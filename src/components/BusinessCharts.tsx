@@ -95,6 +95,12 @@ export const SalesAndProfitChart: React.FC<{ series: TimeBucketPoint[] }> = ({ s
       ? profitPoints.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ')
       : '';
 
+  const profitPathLength = profitPoints.reduce((acc, pt, idx) => {
+    if (idx === 0) return 0;
+    const prev = profitPoints[idx - 1];
+    return acc + Math.hypot(pt.x - prev.x, pt.y - prev.y);
+  }, 0);
+
   const activePoint = hoveredIdx !== null ? series[hoveredIdx] : series[series.length - 1] || null;
 
   return (
@@ -215,8 +221,9 @@ export const SalesAndProfitChart: React.FC<{ series: TimeBucketPoint[] }> = ({ s
                   strokeWidth="3.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  initial={{ pathLength: 0, opacity: 0.4 }}
-                  animate={{ pathLength: 1, opacity: 1 }}
+                  strokeDasharray={profitPathLength}
+                  initial={{ strokeDashoffset: profitPathLength, opacity: 0.4 }}
+                  animate={{ strokeDashoffset: 0, opacity: 1 }}
                   transition={{ duration: 0.9, ease: 'easeOut' }}
                 />
                 {profitPoints.map((pt, idx) => (
