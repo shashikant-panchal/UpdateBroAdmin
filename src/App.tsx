@@ -5,6 +5,7 @@ import { ActionModalProvider } from './context/ActionModalContext';
 import { AdminGuard } from './components/AdminGuard';
 import { AdminLayout, type AdminTab } from './layouts/AdminLayout';
 import { DashboardOverview } from './pages/DashboardOverview';
+import { BusinessHub } from './pages/BusinessHub';
 import { OrdersManager } from './pages/OrdersManager';
 import { ProductsManager } from './pages/ProductsManager';
 import { ReviewsManager } from './pages/ReviewsManager';
@@ -19,6 +20,7 @@ import { supabase, isSupabaseConfigured } from './lib/supabase';
 const AdminApp: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<AdminTab>(() => {
     const path = window.location.pathname.toLowerCase();
+    if (path.includes('business-hub') || path.includes('ledger')) return 'business-hub';
     if (path.includes('orders')) return 'orders';
     if (path.includes('products')) return 'products';
     if (path.includes('reviews')) return 'reviews';
@@ -44,7 +46,8 @@ const AdminApp: React.FC = () => {
   useEffect(() => {
     const handlePopState = () => {
       const path = window.location.pathname.toLowerCase();
-      if (path.includes('orders')) setCurrentTab('orders');
+      if (path.includes('business-hub') || path.includes('ledger')) setCurrentTab('business-hub');
+      else if (path.includes('orders')) setCurrentTab('orders');
       else if (path.includes('products')) setCurrentTab('products');
       else if (path.includes('reviews')) setCurrentTab('reviews');
       else if (path.includes('custom-widget')) setCurrentTab('custom-widget');
@@ -105,6 +108,7 @@ const AdminApp: React.FC = () => {
         {currentTab === 'overview' && (
           <DashboardOverview onNavigateTab={handleSelectTab} />
         )}
+        {currentTab === 'business-hub' && <BusinessHub />}
         {currentTab === 'orders' && <OrdersManager />}
         {currentTab === 'products' && <ProductsManager />}
         {currentTab === 'reviews' && <ReviewsManager />}

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   LayoutDashboard,
+  BarChart3,
   ShoppingBag,
   Package,
   MessageSquare,
@@ -23,7 +24,7 @@ import { useTheme } from '../context/ThemeContext';
 import { BrandLogo } from '../components/BrandLogo';
 import { supabase } from '../lib/supabase';
 
-export type AdminTab = 'overview' | 'orders' | 'products' | 'reviews' | 'widgets' | 'custom-widget' | 'categories' | 'banners' | 'users' | 'settings';
+export type AdminTab = 'overview' | 'business-hub' | 'orders' | 'products' | 'reviews' | 'widgets' | 'custom-widget' | 'categories' | 'banners' | 'users' | 'settings';
 
 interface AdminLayoutProps {
   currentTab: AdminTab;
@@ -82,6 +83,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       label: 'Overview',
       icon: LayoutDashboard,
       badge: null,
+    },
+    {
+      id: 'business-hub' as AdminTab,
+      label: 'Stock & Sales Hub',
+      icon: BarChart3,
+      badge: 'HUB',
+      badgeColor: 'bg-gradient-to-r from-accent to-orange-500 text-white',
     },
     {
       id: 'orders' as AdminTab,

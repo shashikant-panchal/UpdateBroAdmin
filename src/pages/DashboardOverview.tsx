@@ -360,6 +360,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
             <div className="space-y-2">
               <button
                 type="button"
+                onClick={() => onNavigateTab('business-hub')}
+                className="flex w-full items-center justify-between rounded-2xl border border-accent/35 bg-accent/10 px-4 py-3 text-xs font-bold text-ink hover:border-accent transition"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-accent animate-pulse" />
+                  <span>Open Stock, Sales &amp; Margin Hub</span>
+                </div>
+                <ArrowRight className="h-3.5 w-3.5 text-accent" />
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigateTab('widgets')}
                 className="flex w-full items-center justify-between rounded-2xl border border-line bg-surface px-4 py-3 text-xs font-bold text-ink hover:border-accent transition"
               >

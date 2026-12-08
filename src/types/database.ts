@@ -67,6 +67,7 @@ export interface DbProduct {
   in_box?: string[] | null;
   in_stock: boolean;
   stock_quantity?: number | null;
+  cost_price?: number | null;
   is_featured: boolean;
   is_best_seller: boolean;
   is_new_arrival: boolean;
@@ -167,3 +168,40 @@ export interface DbStoreSettings {
 export type OrderWithItems = DbOrder & {
   order_items?: DbOrderItem[];
 };
+
+export type LedgerEntryType = 'inward' | 'outward' | 'offline_sale' | 'return_in';
+export type LedgerPaymentStatus = 'Paid' | 'Pending' | 'Partial' | 'N/A';
+
+export interface LedgerCustomField {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface DbBusinessLedgerEntry {
+  id: string;
+  entry_type: LedgerEntryType;
+  product_id: string | null;
+  item_name: string;
+  item_sku: string | null;
+  category_label: string | null;
+  quantity: number;
+  inward_unit_price: number;
+  outward_unit_price: number;
+  extra_charges: number;
+  party_name: string | null;
+  party_type: string;
+  party_phone: string | null;
+  party_location: string | null;
+  sales_channel: string;
+  payment_mode: string;
+  payment_status: LedgerPaymentStatus;
+  reference_no: string | null;
+  custom_fields: LedgerCustomField[];
+  notes: string | null;
+  stock_synced: boolean;
+  entry_date: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}

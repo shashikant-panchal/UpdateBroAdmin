@@ -39,6 +39,7 @@ export const ProductsManager: React.FC = () => {
   const [formSku, setFormSku] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formPrice, setFormPrice] = useState<number | ''>('');
+  const [formCostPrice, setFormCostPrice] = useState<number | ''>('');
   const [formComparePrice, setFormComparePrice] = useState<number | ''>('');
   const [formCategoryId, setFormCategoryId] = useState<string>('');
   const [formImages, setFormImages] = useState<string[]>([]);
@@ -107,6 +108,7 @@ export const ProductsManager: React.FC = () => {
     setFormSlug('');
     setFormDescription('');
     setFormPrice('');
+    setFormCostPrice('');
     setFormComparePrice('');
     setFormCategoryId(categories[0]?.id || '');
     setFormImages([]);
@@ -135,6 +137,7 @@ export const ProductsManager: React.FC = () => {
     setFormSlug(p.slug);
     setFormDescription(p.description || '');
     setFormPrice(p.price);
+    setFormCostPrice(typeof p.cost_price === 'number' ? p.cost_price : '');
     setFormComparePrice(p.compare_at_price || '');
     setFormCategoryId(p.category_id || '');
     setFormImages(p.images || []);
@@ -275,6 +278,7 @@ export const ProductsManager: React.FC = () => {
         sku: formSku.trim() || generateProductId(products),
         description: formDescription.trim() || null,
         price: Number(formPrice),
+        cost_price: formCostPrice !== '' ? Number(formCostPrice) : null,
         compare_at_price: formComparePrice !== '' ? Number(formComparePrice) : null,
         category_id: formCategoryId || null,
         images: formImages.filter((img) => img.trim() !== '').slice(0, 4),
@@ -301,19 +305,21 @@ export const ProductsManager: React.FC = () => {
         saveErr = error;
       }
 
-      // If database is missing optional new columns (sku, warranty, specs, stock_quantity), retry gracefully
+      // If database is missing optional new columns (sku, warranty, specs, stock_quantity, cost_price), retry gracefully
       if (
         saveErr &&
         (saveErr.message?.includes('sku') ||
           saveErr.message?.includes('warranty') ||
           saveErr.message?.includes('specs') ||
-          saveErr.message?.includes('stock_quantity'))
+          saveErr.message?.includes('stock_quantity') ||
+          saveErr.message?.includes('cost_price'))
       ) {
         const safePayload = { ...payload };
         delete safePayload.sku;
         delete safePayload.warranty;
         delete safePayload.specs;
         delete safePayload.stock_quantity;
+        delete safePayload.cost_price;
 
         // Embed single canonical warranty into highlights without duplicating
         const fallbackHighlights = cleanHighlights.filter((h) => !/warranty/i.test(h));
@@ -726,6 +732,11 @@ export const ProductsManager: React.FC = () => {
                             ₹{p.compare_at_price}
                           </p>
                         )}
+                        {typeof p.cost_price === 'number' && p.cost_price > 0 && (
+                          <p className="font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            In: ₹{p.cost_price} • +₹{Math.round(Number(p.price) - p.cost_price)}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="rounded-xl bg-cloud px-2.5 py-1 text-[11px] font-semibold text-muted">
@@ -978,7 +989,7 @@ export const ProductsManager: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-muted mb-1.5 uppercase tracking-wider">
                       Category
@@ -995,6 +1006,35 @@ export const ProductsManager: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-bold text-muted uppercase tracking-wider">
+                        Inward Cost (₹)
+                      </label>
+                      {formCostPrice !== '' && formPrice !== '' && Number(formCostPrice) > 0 && (
+                        <span className={`text-[10px] font-bold ${
+                          Number(formPrice) >= Number(formCostPrice)
+                            ? 'text-emerald-500'
+                            : 'text-rose-500'
+                        }`}>
+                          {Number(formPrice) >= Number(formCostPrice) ? '+' : ''}
+                          ₹{Math.round(Number(formPrice) - Number(formCostPrice))}
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={formCostPrice}
+                      onChange={(e) =>
+                        setFormCostPrice(e.target.value === '' ? '' : Number(e.target.value))
+                      }
+                      placeholder="650"
+                      className="h-11 w-full rounded-2xl border border-line bg-cloud/30 px-3.5 font-mono text-xs text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+                    />
                   </div>
 
                   <div>

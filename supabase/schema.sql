@@ -137,6 +137,7 @@ create table if not exists public.products (
   highlights text[] not null default '{}'::text[],
   in_stock boolean not null default true,
   stock_quantity int not null default 50,
+  cost_price numeric(12,2),
   is_featured boolean not null default false,
   is_best_seller boolean not null default false,
   is_new_arrival boolean not null default false,
@@ -149,6 +150,7 @@ alter table public.products add column if not exists is_best_seller boolean not 
 alter table public.products add column if not exists is_new_arrival boolean not null default false;
 alter table public.products add column if not exists is_combo boolean not null default false;
 alter table public.products add column if not exists stock_quantity int not null default 50;
+alter table public.products add column if not exists cost_price numeric(12,2);
 
 create index if not exists idx_products_category on public.products(category_id);
 create index if not exists idx_products_featured on public.products(is_featured);
@@ -563,5 +565,183 @@ exception when others then
   -- ignore error if tables are already in publication
 end $$;
 
--- 14. REALTIME PUBLICATION SETUP COMPLETE
+-- 14. BUSINESS LEDGER (INWARD / OUTWARD STOCK, OFFLINE SALES & CUSTOM LABELS)
+create table if not exists public.business_ledger (
+  id uuid primary key default gen_random_uuid(),
+  entry_type text not null check (entry_type in ('inward', 'outward', 'offline_sale', 'return_in')),
+  product_id uuid references public.products(id) on delete set null,
+  item_name text not null check (length(trim(item_name)) > 0),
+  item_sku text,
+  category_label text,
+  quantity int not null check (quantity > 0),
+  inward_unit_price numeric(12,2) not null default 0 check (inward_unit_price >= 0),
+  outward_unit_price numeric(12,2) not null default 0 check (outward_unit_price >= 0),
+  extra_charges numeric(12,2) not null default 0,
+  party_name text,
+  party_type text not null default 'Retail Customer',
+  party_phone text,
+  party_location text,
+  sales_channel text not null default 'Offline Counter',
+  payment_mode text not null default 'Cash',
+  payment_status text not null default 'Paid' check (payment_status in ('Paid', 'Pending', 'Partial', 'N/A')),
+  reference_no text,
+  custom_fields jsonb not null default '[]'::jsonb,
+  notes text,
+  stock_synced boolean not null default true,
+  entry_date timestamptz not null default now(),
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_business_ledger_product_id on public.business_ledger(product_id);
+create index if not exists idx_business_ledger_created_by on public.business_ledger(created_by);
+create index if not exists idx_business_ledger_entry_date on public.business_ledger(entry_date desc);
+create index if not exists idx_business_ledger_type_date on public.business_ledger(entry_type, entry_date desc);
+create index if not exists idx_business_ledger_party_name on public.business_ledger(party_name);
+create index if not exists idx_business_ledger_custom_fields on public.business_ledger using gin (custom_fields);
+
+create or replace function public.handle_business_ledger_timestamps()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if (TG_OP = 'INSERT') then
+    new.created_by := coalesce(new.created_by, (select auth.uid()));
+    new.created_at := coalesce(new.created_at, now());
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists tr_business_ledger_timestamps on public.business_ledger;
+create trigger tr_business_ledger_timestamps
+  before insert or update on public.business_ledger
+  for each row execute function public.handle_business_ledger_timestamps();
+
+create or replace function public.handle_business_ledger_stock_sync()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_old_delta int := 0;
+  v_new_delta int := 0;
+  v_net_delta int := 0;
+begin
+  if (TG_OP = 'DELETE' or TG_OP = 'UPDATE') and OLD.stock_synced and OLD.product_id is not null then
+    if OLD.entry_type in ('inward', 'return_in') then
+      v_old_delta := -OLD.quantity;
+    else
+      v_old_delta := OLD.quantity;
+    end if;
+  end if;
+
+  if (TG_OP = 'INSERT' or TG_OP = 'UPDATE') and NEW.stock_synced and NEW.product_id is not null then
+    if NEW.entry_type in ('inward', 'return_in') then
+      v_new_delta := NEW.quantity;
+    else
+      v_new_delta := -NEW.quantity;
+    end if;
+  end if;
+
+  if (TG_OP = 'INSERT') then
+    if NEW.stock_synced and NEW.product_id is not null then
+      update public.products
+      set
+        stock_quantity = greatest(0, coalesce(stock_quantity, 0) + v_new_delta),
+        in_stock = (greatest(0, coalesce(stock_quantity, 0) + v_new_delta) > 0),
+        cost_price = case
+          when NEW.entry_type = 'inward' and NEW.inward_unit_price > 0 then NEW.inward_unit_price
+          else cost_price
+        end
+      where id = NEW.product_id;
+    end if;
+  elsif (TG_OP = 'DELETE') then
+    if OLD.stock_synced and OLD.product_id is not null then
+      update public.products
+      set
+        stock_quantity = greatest(0, coalesce(stock_quantity, 0) + v_old_delta),
+        in_stock = (greatest(0, coalesce(stock_quantity, 0) + v_old_delta) > 0)
+      where id = OLD.product_id;
+    end if;
+  elsif (TG_OP = 'UPDATE') then
+    if OLD.product_id is not distinct from NEW.product_id then
+      v_net_delta := v_old_delta + v_new_delta;
+      if NEW.product_id is not null and (v_net_delta <> 0 or (NEW.entry_type = 'inward' and NEW.inward_unit_price > 0 and NEW.stock_synced)) then
+        update public.products
+        set
+          stock_quantity = greatest(0, coalesce(stock_quantity, 0) + v_net_delta),
+          in_stock = (greatest(0, coalesce(stock_quantity, 0) + v_net_delta) > 0),
+          cost_price = case
+            when NEW.stock_synced and NEW.entry_type = 'inward' and NEW.inward_unit_price > 0 then NEW.inward_unit_price
+            else cost_price
+          end
+        where id = NEW.product_id;
+      end if;
+    else
+      if OLD.stock_synced and OLD.product_id is not null and v_old_delta <> 0 then
+        update public.products
+        set
+          stock_quantity = greatest(0, coalesce(stock_quantity, 0) + v_old_delta),
+          in_stock = (greatest(0, coalesce(stock_quantity, 0) + v_old_delta) > 0)
+        where id = OLD.product_id;
+      end if;
+      if NEW.stock_synced and NEW.product_id is not null then
+        update public.products
+        set
+          stock_quantity = greatest(0, coalesce(stock_quantity, 0) + v_new_delta),
+          in_stock = (greatest(0, coalesce(stock_quantity, 0) + v_new_delta) > 0),
+          cost_price = case
+            when NEW.entry_type = 'inward' and NEW.inward_unit_price > 0 then NEW.inward_unit_price
+            else cost_price
+          end
+        where id = NEW.product_id;
+      end if;
+    end if;
+  end if;
+
+  return null;
+end;
+$$;
+
+drop trigger if exists tr_business_ledger_sync_stock on public.business_ledger;
+create trigger tr_business_ledger_sync_stock
+  after insert or update or delete on public.business_ledger
+  for each row execute function public.handle_business_ledger_stock_sync();
+
+alter table public.business_ledger enable row level security;
+revoke all on public.business_ledger from public, anon;
+grant select, insert, update, delete on public.business_ledger to authenticated;
+
+drop policy if exists "Only admins can view business ledger" on public.business_ledger;
+create policy "Only admins can view business ledger"
+  on public.business_ledger for select
+  to authenticated
+  using ( public.is_admin() );
+
+drop policy if exists "Only admins can insert business ledger" on public.business_ledger;
+create policy "Only admins can insert business ledger"
+  on public.business_ledger for insert
+  to authenticated
+  with check ( public.is_admin() );
+
+drop policy if exists "Only admins can update business ledger" on public.business_ledger;
+create policy "Only admins can update business ledger"
+  on public.business_ledger for update
+  to authenticated
+  using ( public.is_admin() )
+  with check ( public.is_admin() );
+
+drop policy if exists "Only admins can delete business ledger" on public.business_ledger;
+create policy "Only admins can delete business ledger"
+  on public.business_ledger for delete
+  to authenticated
+  using ( public.is_admin() );
+
+-- 15. REALTIME PUBLICATION SETUP COMPLETE
 -- All tables and schemas created cleanly with zero demo or sample rows.
