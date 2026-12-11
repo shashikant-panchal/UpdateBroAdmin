@@ -50,6 +50,8 @@ export interface ProductMarginSummary extends ProductFlowPoint {
   marginPercent: number;
   onlineQty: number;
   offlineQty: number;
+  ledgerEntryCount: number;
+  ledgerEntryIds: string[];
 }
 
 export interface PartyDirectoryItem extends PartySummaryPoint {
@@ -187,6 +189,8 @@ export function computeBusinessHubData(
     _inCostQty: number;
     _outPriceSum: number;
     _outPriceQty: number;
+    _intendedOutSum: number;
+    _intendedOutQty: number;
   }>();
 
   const ensureFlowBucket = (key: string, name: string, sku?: string | null, prod?: DbProduct) => {
@@ -216,10 +220,14 @@ export function computeBusinessHubData(
         totalInwardValue: 0,
         estimatedProfit: 0,
         marginPercent: 0,
+        ledgerEntryCount: 0,
+        ledgerEntryIds: [],
         _inCostSum: 0,
         _inCostQty: 0,
         _outPriceSum: 0,
         _outPriceQty: 0,
+        _intendedOutSum: 0,
+        _intendedOutQty: 0,
       });
     }
     return productFlowMap.get(key)!;
@@ -443,6 +451,8 @@ export function computeBusinessHubData(
     const flowKey =
       entry.product_id || matchedProd?.id || `custom:${entry.item_name.trim().toLowerCase()}`;
     const flow = ensureFlowBucket(flowKey, entry.item_name, entry.item_sku, matchedProd);
+    flow.ledgerEntryCount += 1;
+    flow.ledgerEntryIds.push(entry.id);
 
     const customFields: LedgerCustomField[] = Array.isArray(entry.custom_fields)
       ? entry.custom_fields
@@ -483,6 +493,10 @@ export function computeBusinessHubData(
       if (inPrice > 0) {
         flow._inCostSum += inPrice * qty;
         flow._inCostQty += qty;
+      }
+      if (outPrice > 0) {
+        flow._intendedOutSum += outPrice * qty;
+        flow._intendedOutQty += qty;
       }
 
       if (entry.party_name) {
@@ -613,6 +627,8 @@ export function computeBusinessHubData(
       const avgOutward =
         item._outPriceQty > 0
           ? item._outPriceSum / item._outPriceQty
+          : item._intendedOutQty > 0
+          ? item._intendedOutSum / item._intendedOutQty
           : item.avgOutwardPrice;
       const spread = avgOutward > 0 && avgInward > 0 ? avgOutward - avgInward : item.unitSpread;
       const marginPercent = avgOutward > 0 && avgInward > 0 ? (spread / avgOutward) * 100 : 0;
@@ -634,6 +650,8 @@ export function computeBusinessHubData(
         totalInwardValue: item.totalInwardValue,
         estimatedProfit: item.estimatedProfit,
         marginPercent,
+        ledgerEntryCount: item.ledgerEntryCount,
+        ledgerEntryIds: item.ledgerEntryIds,
       };
     })
     .sort((a, b) => b.outwardQty + b.inwardQty - (a.outwardQty + a.inwardQty) || b.totalSalesValue - a.totalSalesValue);

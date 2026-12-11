@@ -146,11 +146,17 @@ create table if not exists public.products (
 );
 
 -- Ensure columns exist if table was already created
+alter table public.products add column if not exists sku text;
+alter table public.products add column if not exists specs jsonb not null default '[]'::jsonb;
+alter table public.products add column if not exists warranty text;
+alter table public.products add column if not exists in_box text[] not null default '{}'::text[];
 alter table public.products add column if not exists is_best_seller boolean not null default false;
 alter table public.products add column if not exists is_new_arrival boolean not null default false;
 alter table public.products add column if not exists is_combo boolean not null default false;
 alter table public.products add column if not exists stock_quantity int not null default 0;
 alter table public.products add column if not exists cost_price numeric(12,2);
+alter table public.products add column if not exists rating numeric(3,1);
+alter table public.products add column if not exists reviews_count int not null default 0;
 
 create index if not exists idx_products_category on public.products(category_id);
 create index if not exists idx_products_featured on public.products(is_featured);
@@ -185,6 +191,7 @@ create index if not exists idx_orders_user_id on public.orders(user_id);
 create index if not exists idx_orders_customer_phone on public.orders(customer_phone);
 create index if not exists idx_orders_status on public.orders(status);
 create index if not exists idx_orders_created_at on public.orders(created_at desc);
+create index if not exists idx_orders_created_status on public.orders(status, created_at desc);
 
 -- 8. ORDER ITEMS TABLE
 create table if not exists public.order_items (
@@ -599,6 +606,7 @@ create index if not exists idx_business_ledger_created_by on public.business_led
 create index if not exists idx_business_ledger_entry_date on public.business_ledger(entry_date desc);
 create index if not exists idx_business_ledger_type_date on public.business_ledger(entry_type, entry_date desc);
 create index if not exists idx_business_ledger_party_name on public.business_ledger(party_name);
+create index if not exists idx_business_ledger_item_name_lower on public.business_ledger(lower(trim(item_name)));
 create index if not exists idx_business_ledger_custom_fields on public.business_ledger using gin (custom_fields);
 
 create or replace function public.handle_business_ledger_timestamps()

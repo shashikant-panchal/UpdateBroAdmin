@@ -50,12 +50,14 @@ import {
   exportBusinessHubCsv,
   type AnalyticsRange,
   type PartyDirectoryItem,
+  type ProductMarginSummary,
   type UnifiedActivityRow,
 } from '../lib/businessAnalytics';
 
 type HubSubTab = 'analytics' | 'ledger' | 'margins' | 'parties' | 'labels';
 type LedgerFilter = 'all' | 'inward' | 'offline_sale' | 'online_sale' | 'outward' | 'return_in' | 'pending';
 type PartyFilter = 'all' | 'buyer' | 'supplier' | 'credit';
+type MarginFilter = 'all' | 'catalog' | 'custom' | 'missing_cost';
 
 const SAVED_LABELS_STORAGE_KEY = 'ub_admin_ledger_custom_labels_v1';
 
@@ -126,6 +128,7 @@ export const BusinessHub: React.FC = () => {
   const [range, setRange] = useState<AnalyticsRange>('30d');
   const [ledgerFilter, setLedgerFilter] = useState<LedgerFilter>('all');
   const [partyFilter, setPartyFilter] = useState<PartyFilter>('all');
+  const [marginFilter, setMarginFilter] = useState<MarginFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Reusable Custom Label Templates
@@ -176,6 +179,18 @@ export const BusinessHub: React.FC = () => {
 
   // Rename label modal/inline state
   const [renamingLabel, setRenamingLabel] = useState<{ oldLabel: string; newLabel: string; isUnnamed: boolean } | null>(null);
+
+  // Inward vs Outward Price Item Edit & Delete Modals
+  const [editingMarginItem, setEditingMarginItem] = useState<ProductMarginSummary | null>(null);
+  const [marginFormName, setMarginFormName] = useState('');
+  const [marginFormSku, setMarginFormSku] = useState('');
+  const [marginFormInwardPrice, setMarginFormInwardPrice] = useState<number | ''>('');
+  const [marginFormOutwardPrice, setMarginFormOutwardPrice] = useState<number | ''>('');
+  const [marginFormComparePrice, setMarginFormComparePrice] = useState<number | ''>('');
+  const [marginFormStockQty, setMarginFormStockQty] = useState<number | ''>(0);
+  const [marginSyncLedgerPrices, setMarginSyncLedgerPrices] = useState(true);
+  const [isSavingMargin, setIsSavingMargin] = useState(false);
+  const [deletingMarginItem, setDeletingMarginItem] = useState<ProductMarginSummary | null>(null);
 
   useEffect(() => {
     try {
@@ -333,19 +348,29 @@ export const BusinessHub: React.FC = () => {
   // Filtered Margin Matrix Rows
   const filteredProductFlows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return computed.productFlows;
-    return computed.productFlows.filter(
-      (f) =>
-        f.name.toLowerCase().includes(q) ||
-        (f.sku || '').toLowerCase().includes(q)
-    );
-  }, [computed.productFlows, searchQuery]);
+    return computed.productFlows.filter((f) => {
+      const matchesFilter =
+        marginFilter === 'all' ||
+        (marginFilter === 'catalog' && Boolean(f.productId)) ||
+        (marginFilter === 'custom' && !f.productId) ||
+        (marginFilter === 'missing_cost' && f.avgInwardPrice <= 0);
+      if (!matchesFilter) return false;
+      if (!q) return true;
+      return f.name.toLowerCase().includes(q) || (f.sku || '').toLowerCase().includes(q);
+    });
+  }, [computed.productFlows, marginFilter, searchQuery]);
 
   // Open Modal Helpers
   const openCreateModal = (
     presetType: LedgerEntryType = 'offline_sale',
     prefill?: {
       product?: DbProduct;
+      customItem?: {
+        name: string;
+        sku?: string | null;
+        inwardPrice?: number;
+        outwardPrice?: number;
+      };
       partyName?: string;
       partyType?: string;
       partyPhone?: string;
@@ -362,6 +387,20 @@ export const BusinessHub: React.FC = () => {
       setFormItemSku(p.sku || p.slug.toUpperCase());
       setFormInwardPrice(typeof p.cost_price === 'number' && p.cost_price > 0 ? p.cost_price : '');
       setFormOutwardPrice(Number(p.price) || '');
+    } else if (prefill?.customItem) {
+      setFormProductId('');
+      setFormItemName(prefill.customItem.name);
+      setFormItemSku(prefill.customItem.sku || '');
+      setFormInwardPrice(
+        prefill.customItem.inwardPrice && prefill.customItem.inwardPrice > 0
+          ? Math.round(prefill.customItem.inwardPrice * 100) / 100
+          : ''
+      );
+      setFormOutwardPrice(
+        prefill.customItem.outwardPrice && prefill.customItem.outwardPrice > 0
+          ? Math.round(prefill.customItem.outwardPrice * 100) / 100
+          : ''
+      );
     } else {
       setFormProductId('');
       setFormItemName('');
@@ -746,6 +785,249 @@ export const BusinessHub: React.FC = () => {
       setRenamingLabel(null);
     } catch (err: unknown) {
       notifyError('Rename Failed', err instanceof Error ? err.message : 'Could not rename label.');
+    }
+  };
+
+  // Open Edit Modal for any Inward vs Outward Price row
+  const openMarginEditModal = (item: ProductMarginSummary) => {
+    const catalogProd = item.productId ? products.find((p) => p.id === item.productId) : undefined;
+    setEditingMarginItem(item);
+    setMarginFormName(catalogProd?.name || item.name);
+    setMarginFormSku(catalogProd?.sku || item.sku || '');
+    setMarginFormInwardPrice(
+      catalogProd && typeof catalogProd.cost_price === 'number' && catalogProd.cost_price > 0
+        ? catalogProd.cost_price
+        : item.avgInwardPrice > 0
+        ? Math.round(item.avgInwardPrice * 100) / 100
+        : ''
+    );
+    setMarginFormOutwardPrice(
+      catalogProd
+        ? Number(catalogProd.price)
+        : item.avgOutwardPrice > 0
+        ? Math.round(item.avgOutwardPrice * 100) / 100
+        : ''
+    );
+    setMarginFormComparePrice(
+      catalogProd && typeof catalogProd.compare_at_price === 'number' ? catalogProd.compare_at_price : ''
+    );
+    setMarginFormStockQty(
+      catalogProd && typeof catalogProd.stock_quantity === 'number' ? catalogProd.stock_quantity : 0
+    );
+    setMarginSyncLedgerPrices(!item.productId);
+  };
+
+  // Save Inward vs Outward Price edits (1 update on products and/or 1 batch update on business_ledger)
+  const handleSaveMarginEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMarginItem) return;
+    if (!marginFormName.trim()) {
+      notifyError('Name Required', 'Item or product name cannot be blank.');
+      return;
+    }
+
+    const parsedInward = marginFormInwardPrice === '' ? 0 : Math.max(0, Number(marginFormInwardPrice));
+    const parsedOutward = marginFormOutwardPrice === '' ? 0 : Math.max(0, Number(marginFormOutwardPrice));
+    const parsedStock = marginFormStockQty === '' ? 0 : Math.max(0, Number(marginFormStockQty));
+    const matchingLedgerIds = editingMarginItem.ledgerEntryIds;
+
+    try {
+      setIsSavingMargin(true);
+
+      // 1. Update catalog product if linked
+      if (editingMarginItem.productId) {
+        const prodPayload: Record<string, unknown> = {
+          name: marginFormName.trim(),
+          sku: marginFormSku.trim() || null,
+          cost_price: parsedInward > 0 ? parsedInward : null,
+          price: parsedOutward,
+          compare_at_price: marginFormComparePrice !== '' ? Number(marginFormComparePrice) : null,
+          stock_quantity: parsedStock,
+          in_stock: parsedStock > 0,
+        };
+
+        let { data: updatedProd, error: prodErr } = await supabase
+          .from('products')
+          .update(prodPayload)
+          .eq('id', editingMarginItem.productId)
+          .select()
+          .single();
+
+        if (
+          prodErr &&
+          (prodErr.message?.includes('sku') ||
+            prodErr.message?.includes('cost_price') ||
+            prodErr.message?.includes('stock_quantity'))
+        ) {
+          const fallbackPayload = {
+            name: marginFormName.trim(),
+            price: parsedOutward,
+            compare_at_price: marginFormComparePrice !== '' ? Number(marginFormComparePrice) : null,
+            in_stock: parsedStock > 0,
+          };
+          const retry = await supabase
+            .from('products')
+            .update(fallbackPayload)
+            .eq('id', editingMarginItem.productId)
+            .select()
+            .single();
+          updatedProd = retry.data;
+          prodErr = retry.error;
+        }
+
+        if (prodErr) throw prodErr;
+
+        if (updatedProd) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === editingMarginItem.productId ? (updatedProd as DbProduct) : p))
+          );
+        }
+        notifyStorefrontSync();
+      }
+
+      // 2. Batch update linked ledger entries if custom item or sync toggle enabled
+      if (
+        !needsMigration &&
+        matchingLedgerIds.length > 0 &&
+        (!editingMarginItem.productId || marginSyncLedgerPrices)
+      ) {
+        const ledgerUpdatePayload: Record<string, unknown> = {
+          item_name: marginFormName.trim(),
+          item_sku: marginFormSku.trim() || null,
+          inward_unit_price: parsedInward,
+          outward_unit_price: parsedOutward,
+        };
+
+        const { data: updatedLedger, error: ledgerErr } = await supabase
+          .from('business_ledger')
+          .update(ledgerUpdatePayload)
+          .in('id', matchingLedgerIds)
+          .select();
+
+        if (ledgerErr) throw ledgerErr;
+
+        if (Array.isArray(updatedLedger)) {
+          const mapById = new Map(updatedLedger.map((r) => [r.id, r as DbBusinessLedgerEntry]));
+          setLedgerEntries((prev) => prev.map((row) => mapById.get(row.id) || row));
+        }
+      }
+
+      notifySuccess('Pricing Updated', `"${marginFormName.trim()}" Inward & Outward pricing saved.`);
+      setEditingMarginItem(null);
+    } catch (err: unknown) {
+      notifyError('Update Failed', err instanceof Error ? err.message : 'Could not update pricing.');
+    } finally {
+      setIsSavingMargin(false);
+    }
+  };
+
+  // Delete an item or its ledger entries from Inward vs Outward Price tab
+  const handleMarginDeleteRequest = async (item: ProductMarginSummary) => {
+    // Custom item without catalog product: delete its ledger entries directly in 1 batch query
+    if (!item.productId) {
+      if (item.ledgerEntryIds.length === 0) return;
+      const ok = await confirm({
+        title: 'Delete Item Margin & Entries?',
+        message: `Remove "${item.name}" and its ${item.ledgerEntryIds.length} ledger ${
+          item.ledgerEntryIds.length === 1 ? 'entry' : 'entries'
+        }?`,
+        confirmText: 'Yes, Delete',
+        variant: 'danger',
+      });
+      if (!ok) return;
+
+      try {
+        const { error } = await supabase
+          .from('business_ledger')
+          .delete()
+          .in('id', item.ledgerEntryIds);
+        if (error) throw error;
+
+        const deletedSet = new Set(item.ledgerEntryIds);
+        setLedgerEntries((prev) => prev.filter((r) => !deletedSet.has(r.id)));
+        notifyInfo('Item Deleted', `"${item.name}" removed from ledger.`);
+      } catch (err: unknown) {
+        notifyError('Delete Failed', err instanceof Error ? err.message : 'Could not delete item.');
+      }
+      return;
+    }
+
+    // Catalog product with linked ledger entries: let user pick scope cleanly
+    if (item.ledgerEntryIds.length > 0) {
+      setDeletingMarginItem(item);
+      return;
+    }
+
+    // Catalog product with 0 ledger entries: confirm deleting catalog product
+    const ok = await confirm({
+      title: 'Delete Catalog Product?',
+      message: `Permanently delete "${item.name}" from the storefront catalog? Past customer orders will remain safe.`,
+      confirmText: 'Yes, Delete Product',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    await executeMarginDelete(item, 'product_only');
+  };
+
+  const executeMarginDelete = async (
+    item: ProductMarginSummary,
+    mode: 'ledger_only' | 'product_only' | 'both'
+  ) => {
+    try {
+      if ((mode === 'ledger_only' || mode === 'both') && item.ledgerEntryIds.length > 0) {
+        const { error: ledErr } = await supabase
+          .from('business_ledger')
+          .delete()
+          .in('id', item.ledgerEntryIds);
+        if (ledErr) throw ledErr;
+
+        const deletedSet = new Set(item.ledgerEntryIds);
+        const deletedRows = ledgerEntries.filter((r) => deletedSet.has(r.id));
+        setLedgerEntries((prev) => prev.filter((r) => !deletedSet.has(r.id)));
+
+        if (mode === 'ledger_only' && item.productId) {
+          let netReverse = 0;
+          deletedRows.forEach((row) => {
+            if (row.stock_synced) {
+              netReverse +=
+                row.entry_type === 'inward' || row.entry_type === 'return_in'
+                  ? -row.quantity
+                  : row.quantity;
+            }
+          });
+          if (netReverse !== 0) {
+            applyLocalProductStockDelta(item.productId, netReverse);
+          }
+        }
+      }
+
+      if ((mode === 'product_only' || mode === 'both') && item.productId) {
+        const { error: prodErr } = await supabase
+          .from('products')
+          .delete()
+          .eq('id', item.productId);
+        if (prodErr) throw prodErr;
+
+        setProducts((prev) => prev.filter((p) => p.id !== item.productId));
+        if (mode === 'product_only') {
+          setLedgerEntries((prev) =>
+            prev.map((r) => (r.product_id === item.productId ? { ...r, product_id: null } : r))
+          );
+        }
+        notifyStorefrontSync();
+      }
+
+      setDeletingMarginItem(null);
+      if (editingMarginItem?.key === item.key) setEditingMarginItem(null);
+      notifyInfo(
+        'Deleted Successfully',
+        mode === 'ledger_only'
+          ? `Cleared ledger entries for "${item.name}".`
+          : `"${item.name}" removed cleanly.`
+      );
+    } catch (err: unknown) {
+      notifyError('Delete Failed', err instanceof Error ? err.message : 'Delete operation failed.');
     }
   };
 
@@ -1189,6 +1471,40 @@ export const BusinessHub: React.FC = () => {
               ))}
             </div>
           )}
+
+          {subTab === 'margins' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'All Items' },
+                  { id: 'catalog', label: 'Catalog Products' },
+                  { id: 'custom', label: 'Custom Items' },
+                  { id: 'missing_cost', label: 'No Inward Cost' },
+                ] as { id: MarginFilter; label: string }[]
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMarginFilter(f.id)}
+                  className={`whitespace-nowrap rounded-xl px-3 py-1.5 text-[11px] font-bold transition ${
+                    marginFilter === f.id
+                      ? 'bg-accent text-white shadow-xs'
+                      : 'border border-line bg-surface text-muted hover:text-ink'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => openCreateModal('inward')}
+                className="inline-flex items-center gap-1 rounded-xl bg-accent/15 border border-accent/30 px-3 py-1.5 text-[11px] font-bold text-accent hover:bg-accent hover:text-white transition"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Price / Stock Entry</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1411,24 +1727,46 @@ export const BusinessHub: React.FC = () => {
                   <th className="py-3.5 px-4 text-center">Outward (-)</th>
                   <th className="py-3.5 px-4">Inward vs Outward Price</th>
                   <th className="py-3.5 px-4">Total Sales &amp; Net Profit</th>
-                  <th className="py-3.5 px-4 text-right">Quick Log</th>
+                  <th className="py-3.5 px-4 text-right">Entry / Edit / Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line text-xs">
-                {filteredProductFlows.map((item) => {
+                {filteredProductFlows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-muted">
+                      <Package className="mx-auto h-8 w-8 mb-2 opacity-60" />
+                      <p className="font-bold text-ink">No matching items in Inward vs Outward Price.</p>
+                    </td>
+                  </tr>
+                ) : filteredProductFlows.map((item) => {
                   const catalogProd = item.productId
                     ? products.find((p) => p.id === item.productId)
+                    : undefined;
+                  const customPrefill = !catalogProd
+                    ? {
+                        name: item.name,
+                        sku: item.sku || null,
+                        inwardPrice: item.avgInwardPrice,
+                        outwardPrice: item.avgOutwardPrice,
+                      }
                     : undefined;
 
                   return (
                     <tr key={item.key} className="hover:bg-cloud/30 transition">
                       <td className="py-3.5 px-4">
                         <p className="font-bold text-ink">{item.name}</p>
-                        {item.sku && (
-                          <span className="font-mono text-[10px] text-accent font-bold">
-                            {item.sku}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          {item.sku && (
+                            <span className="font-mono text-[10px] text-accent font-bold">
+                              {item.sku}
+                            </span>
+                          )}
+                          {item.ledgerEntryCount > 0 && (
+                            <span className="rounded bg-cloud px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-muted">
+                              {item.ledgerEntryCount} {item.ledgerEntryCount === 1 ? 'entry' : 'entries'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4 text-center font-mono">
@@ -1499,20 +1837,48 @@ export const BusinessHub: React.FC = () => {
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => openCreateModal('inward', { product: catalogProd })}
+                            onClick={() =>
+                              openCreateModal('inward', {
+                                product: catalogProd,
+                                customItem: customPrefill,
+                              })
+                            }
+                            title="Add Inward Stock Entry"
                             className="rounded-xl border border-purple-500/30 bg-purple-500/10 px-2.5 py-1 text-[10.5px] font-bold text-purple-600 dark:text-purple-400 hover:bg-purple-500 hover:text-white transition"
                           >
                             + Inward
                           </button>
                           <button
                             type="button"
-                            onClick={() => openCreateModal('offline_sale', { product: catalogProd })}
+                            onClick={() =>
+                              openCreateModal('offline_sale', {
+                                product: catalogProd,
+                                customItem: customPrefill,
+                              })
+                            }
+                            title="Add Sale / Outward Entry"
                             className="rounded-xl border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-[10.5px] font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-500 hover:text-white transition"
                           >
-                            + Sale
+                            + Entry
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openMarginEditModal(item)}
+                            title="Edit Inward/Outward Price & Entries"
+                            className="rounded-xl border border-line bg-surface p-1.5 text-muted hover:border-accent hover:text-accent transition"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMarginDeleteRequest(item)}
+                            title="Delete Item or Ledger Entries"
+                            className="rounded-xl border border-line bg-surface p-1.5 text-muted hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-500 transition"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
@@ -2561,6 +2927,383 @@ export const BusinessHub: React.FC = () => {
                   className="rounded-xl bg-accent px-5 py-2 text-xs font-bold text-white shadow-glow"
                 >
                   Apply Rename
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================= */}
+      {/* EDIT INWARD VS OUTWARD PRICE & ITEM ENTRIES MODAL                        */}
+      {/* ========================================================================= */}
+      <AnimatePresence>
+        {editingMarginItem && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              className="relative w-full max-w-2xl rounded-3xl border border-line bg-surface p-6 shadow-2xl space-y-5 my-8 max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-line pb-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 border border-accent/30 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-accent">
+                    {editingMarginItem.productId ? 'Catalog Product' : 'Custom Item'}
+                  </span>
+                  <h3 className="font-display text-lg font-black text-ink mt-1">
+                    Edit Inward vs Outward Price
+                  </h3>
+                  <p className="text-xs text-muted">
+                    Update unit cost/sell prices, stock, or edit/delete individual ledger entries below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingMarginItem(null)}
+                  className="rounded-full p-1 text-muted hover:text-ink"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveMarginEdit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                      Item / Product Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={marginFormName}
+                      onChange={(e) => setMarginFormName(e.target.value)}
+                      className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                      SKU / Tag
+                    </label>
+                    <input
+                      type="text"
+                      value={marginFormSku}
+                      onChange={(e) => setMarginFormSku(e.target.value)}
+                      placeholder="PRD0001"
+                      className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10.5px] font-bold uppercase text-purple-500 mb-1">
+                      Inward Cost (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={marginFormInwardPrice}
+                      onChange={(e) =>
+                        setMarginFormInwardPrice(e.target.value === '' ? '' : Number(e.target.value))
+                      }
+                      placeholder="0"
+                      className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 font-mono text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-bold uppercase text-blue-500 mb-1">
+                      Outward Sell (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={marginFormOutwardPrice}
+                      onChange={(e) =>
+                        setMarginFormOutwardPrice(e.target.value === '' ? '' : Number(e.target.value))
+                      }
+                      placeholder="0"
+                      className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 font-mono text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                  {editingMarginItem.productId && (
+                    <>
+                      <div>
+                        <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                          MRP (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={marginFormComparePrice}
+                          onChange={(e) =>
+                            setMarginFormComparePrice(e.target.value === '' ? '' : Number(e.target.value))
+                          }
+                          placeholder="Optional"
+                          className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 font-mono text-xs text-ink focus:border-accent focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-bold uppercase text-muted mb-1">
+                          Stock (Units)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="1"
+                          value={marginFormStockQty}
+                          onChange={(e) =>
+                            setMarginFormStockQty(
+                              e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10))
+                            )
+                          }
+                          className="h-10 w-full rounded-xl border border-line bg-cloud/30 px-3 font-mono text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Live Margin Preview Strip */}
+                {(() => {
+                  const inP = Number(marginFormInwardPrice) || 0;
+                  const outP = Number(marginFormOutwardPrice) || 0;
+                  const diff = outP - inP;
+                  const pct = outP > 0 && inP > 0 ? (diff / outP) * 100 : 0;
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-cloud/35 px-4 py-2.5 text-xs font-mono">
+                      <span className="text-purple-500 font-bold">Inward: ₹{inP}</span>
+                      <span className="text-ink font-bold">Outward: ₹{outP}</span>
+                      <span className={`font-black ${diff >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                        Spread: {diff >= 0 ? '+' : ''}₹{Math.round(diff)}/unit ({pct.toFixed(1)}%)
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {editingMarginItem.productId && editingMarginItem.ledgerEntryIds.length > 0 && (
+                  <label className="flex items-center gap-2 text-xs font-semibold text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={marginSyncLedgerPrices}
+                      onChange={(e) => setMarginSyncLedgerPrices(e.target.checked)}
+                      className="h-4 w-4 rounded text-accent"
+                    />
+                    <span>
+                      Also update Inward/Outward prices on {editingMarginItem.ledgerEntryIds.length} existing ledger{' '}
+                      {editingMarginItem.ledgerEntryIds.length === 1 ? 'entry' : 'entries'}
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
+                  <button
+                    type="button"
+                    onClick={() => handleMarginDeleteRequest(editingMarginItem)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-500 hover:bg-rose-500 hover:text-white transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMarginItem(null)}
+                      className="rounded-xl border border-line px-4 py-2 text-xs font-bold text-ink"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingMargin}
+                      className="rounded-xl bg-accent px-5 py-2 text-xs font-bold text-white shadow-glow disabled:opacity-50"
+                    >
+                      {isSavingMargin ? 'Saving...' : 'Save Prices'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+
+              {/* Individual Ledger Entries List for this Item */}
+              <div className="border-t border-line pt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-muted">
+                    Ledger Entries for This Item ({editingMarginItem.ledgerEntryIds.length})
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetProd = editingMarginItem.productId
+                        ? products.find((p) => p.id === editingMarginItem.productId)
+                        : undefined;
+                      const customPrefill = !targetProd
+                        ? {
+                            name: marginFormName || editingMarginItem.name,
+                            sku: marginFormSku || editingMarginItem.sku || null,
+                            inwardPrice: Number(marginFormInwardPrice) || editingMarginItem.avgInwardPrice,
+                            outwardPrice: Number(marginFormOutwardPrice) || editingMarginItem.avgOutwardPrice,
+                          }
+                        : undefined;
+                      setEditingMarginItem(null);
+                      openCreateModal('offline_sale', { product: targetProd, customItem: customPrefill });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-accent/15 px-2.5 py-1 text-[11px] font-bold text-accent hover:bg-accent hover:text-white transition"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Add Entry</span>
+                  </button>
+                </div>
+
+                {(() => {
+                  const idSet = new Set(editingMarginItem.ledgerEntryIds);
+                  const itemLedgerRows = ledgerEntries.filter((r) => idSet.has(r.id));
+                  if (itemLedgerRows.length === 0) {
+                    return (
+                      <p className="rounded-2xl border border-dashed border-line py-6 text-center text-xs text-muted">
+                        No manual Inward/Outward entries logged for this item yet.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      {itemLedgerRows.map((entry) => {
+                        const meta = ENTRY_TYPE_META[entry.entry_type];
+                        return (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-cloud/20 px-3.5 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`rounded-full border px-2 py-0.5 text-[9px] font-black ${meta.badgeClass}`}>
+                                  {meta.short}
+                                </span>
+                                <span className="font-mono font-bold text-ink">
+                                  {meta.sign}{entry.quantity}u
+                                </span>
+                                <span className="font-mono text-[10.5px] text-purple-500">
+                                  In: ₹{entry.inward_unit_price}
+                                </span>
+                                <span className="font-mono text-[10.5px] text-blue-500">
+                                  Out: ₹{entry.outward_unit_price}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-muted mt-0.5 truncate">
+                                {new Date(entry.entry_date || entry.created_at).toLocaleDateString('en-IN')}
+                                {entry.party_name ? ` • ${entry.party_name}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMarginItem(null);
+                                  openEditModal(entry);
+                                }}
+                                title="Edit Entry"
+                                className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-blue-500 transition"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteEntry(entry)}
+                                title="Delete Entry"
+                                className="rounded-lg p-1.5 text-muted hover:bg-rose-500/10 hover:text-rose-500 transition"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================= */}
+      {/* DELETE CATALOG PRODUCT / LEDGER CHOICE MODAL                             */}
+      {/* ========================================================================= */}
+      <AnimatePresence>
+        {deletingMarginItem && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="w-full max-w-md rounded-3xl border border-line bg-surface p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-black text-ink">
+                    Delete &quot;{deletingMarginItem.name}&quot;
+                  </h3>
+                  <p className="text-xs text-muted mt-1">
+                    This catalog product also has {deletingMarginItem.ledgerEntryIds.length} ledger{' '}
+                    {deletingMarginItem.ledgerEntryIds.length === 1 ? 'entry' : 'entries'}. Choose what to remove:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeletingMarginItem(null)}
+                  className="text-muted hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => executeMarginDelete(deletingMarginItem, 'ledger_only')}
+                  className="w-full rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left text-xs font-bold text-ink hover:border-amber-500 transition"
+                >
+                  <span className="block text-amber-600 dark:text-amber-400">
+                    Clear Ledger Entries Only ({deletingMarginItem.ledgerEntryIds.length})
+                  </span>
+                  <span className="text-[10.5px] font-normal text-muted">
+                    Reverts inward/outward stock movements and keeps the product live in storefront.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => executeMarginDelete(deletingMarginItem, 'product_only')}
+                  className="w-full rounded-2xl border border-line bg-cloud/30 px-4 py-3 text-left text-xs font-bold text-ink hover:border-rose-500/40 transition"
+                >
+                  <span className="block">Delete Product from Storefront Only</span>
+                  <span className="text-[10.5px] font-normal text-muted">
+                    Removes the product from catalog while preserving past ledger history.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => executeMarginDelete(deletingMarginItem, 'both')}
+                  className="w-full rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-left text-xs font-bold text-rose-500 hover:bg-rose-500 hover:text-white transition"
+                >
+                  <span className="block">Delete Product &amp; All Ledger Entries</span>
+                  <span className="text-[10.5px] font-normal opacity-80">
+                    Permanently removes both the storefront product and its margin ledger entries.
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeletingMarginItem(null)}
+                  className="rounded-xl border border-line px-4 py-2 text-xs font-bold text-ink"
+                >
+                  Cancel
                 </button>
               </div>
             </motion.div>
